@@ -10,6 +10,9 @@
 - `materia_catalog`：医院中药房饮片目录，含炮制方法、性味、归经、配伍族属、孕产风险等级、剂量范围与历史调剂位次。
 - `incompatibility_rules`：十八反、十九畏、妊娠禁用/慎用及地方经验注记规则库。
 - `prescription_reviews`：处方审单账本，将审方结论、阻断饮片清单与当前生效药典修订哈希及策略摘要绑定落库。
+- `rx_stream_segments`：分段传输账本，按 `(stream_id, segment_index)` 保存每段原文、内容 SHA-256 摘要、传输记录号与生命周期（`RECEIVED` / `WITHDRAWN`），重传凭摘要幂等去重。
+- `rx_stream_states`：每张处方的分段装配状态机（`COLLECTING` / `COMPLETED` / `AUDITED`）、缺口索引、末段水位与绑定的审单 ID。
+- `rx_provisional_queries`：缺口未齐时每次临时查询的快照（含当时缺口、临时裁定结果与查询号），供补齐后生成召回变化的原字依据。
 
 ## 2. 版本生效与下游传播链路
 
@@ -28,3 +31,13 @@
 - `BLOCKED`：触发十八反或妊娠禁用等高优先级硬阻断。
 - `OOD_REJECTED`：非药材乱码或低覆盖低置信输入触发分布外拒识。
 - `WINDOW_OVERLAP`：修订版生效窗重叠被拒，HTTP 网关返回 `409 Conflict`。
+
+## 4. 分段传输接收与临时裁定语义（M8）
+
+1. 客户端先 `POST /v1/streams/open` 声明 `stream_id`、`rx_id` 与 `total_segments`，随后按任意顺序 `POST /v1/streams/segments` 投递文本段；末段先到、中间缺失时状态保持 `COLLECTING`，缺口索引在回执中实时返回。
+2. 同一段（同 `stream_id` + `segment_index`）断线重传：内容摘要一致返回 `DUPLICATE_IGNORED`，药味与剂量绝不重复计算；摘要不一致返回 `SEGMENT_CONTENT_CONFLICT` 与 HTTP 409，不覆盖已收原文。
+3. `POST /v1/streams/withdraw` 将片段置为 `WITHDRAWN`；此后即使晚到的传输记录再次送达相同内容，也返回 `REDELIVERY_REJECTED_WITHDRAWN` 且该段文字永不进方。撤回是终态，更正须以新流重发。
+4. 缺口未齐时 `POST /v1/streams/provisional-query` 只给临时裁定，`withheld_verdict=true`，禁止产生整方结论。被硬边界（段间断点）夹住的文字一律标记 `is_boundary_fragment`：
+   - 完整落在已收段内的句段走真实 解析→展开→召回，返回 `RESOLVED` 且 `releasable=true` 的候选；
+   - 跨界残片只允许“残字是词典词严格前缀”的候选，标 `PREFIX_PENDING` 且不可放行；残字为零词典前缀时返回 `PENDING_NO_PREFIX_MATCH`，多饮片共享前缀时返回 `PENDING_AMBIGUOUS_PREFIX`，杜绝单查残字认错药。
+5. 仅当所有缺口闭合（状态 `COMPLETED`）才允许 `POST /v1/streams/finalize`：按段序还原逐字全文（无缺口时不含任何合成分隔符），复用 M1–M7 出审单，每个药味带 `[char_begin, char_end)` 原字切片，并将每次临时查询与最终召回对照生成 `recall_change_evidence`（临时/最终饮片编码、原字区间、原字是否变动），流状态置 `AUDITED` 并绑定 `review_id`。缺口未齐调用 finalize 返回 HTTP 409 `STREAM_STATE_CONFLICT`。

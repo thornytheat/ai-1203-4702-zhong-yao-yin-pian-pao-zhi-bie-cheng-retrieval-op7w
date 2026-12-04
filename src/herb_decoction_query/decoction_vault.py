@@ -91,6 +91,40 @@ DDL_BLOCKS: tuple[str, ...] = (
         audited_at TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS rx_stream_segments (
+        stream_id TEXT NOT NULL,
+        segment_index INTEGER NOT NULL,
+        payload_text TEXT NOT NULL,
+        payload_digest TEXT NOT NULL,
+        transmission_id TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('RECEIVED', 'WITHDRAWN')),
+        received_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (stream_id, segment_index)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rx_stream_states (
+        stream_id TEXT PRIMARY KEY,
+        rx_id TEXT NOT NULL,
+        total_segments INTEGER NOT NULL,
+        last_index_seen INTEGER NOT NULL DEFAULT -1,
+        state TEXT NOT NULL CHECK (state IN ('COLLECTING', 'COMPLETED', 'AUDITED')),
+        review_id TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rx_provisional_queries (
+        query_id TEXT PRIMARY KEY,
+        stream_id TEXT NOT NULL,
+        queried_at TEXT NOT NULL,
+        missing_segments_json TEXT NOT NULL,
+        result_json TEXT NOT NULL
+    )
+    """,
 )
 
 
@@ -178,6 +212,9 @@ class DecoctionVault:
             "materia_catalog",
             "incompatibility_rules",
             "prescription_reviews",
+            "rx_stream_segments",
+            "rx_stream_states",
+            "rx_provisional_queries",
         )
 
         def _count(conn: sqlite3.Connection) -> dict[str, int]:

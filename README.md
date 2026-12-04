@@ -13,6 +13,7 @@
 - **配伍禁忌显式优先级裁决**：对十八反、十九畏、妊娠禁用/慎用与炮制减毒注记按显式数值优先级仲裁并输出冲突报告，任意打乱规则加载顺序结果保持不变。
 - **异构校准排序与分布外拒识**：以分位数 + RRF 融合消除多路量纲差异并叠加 IPS 位置纠偏；采用温度缩放降低概率校准误差（ECE），并以自由能门限对非药材噪声触发 `OOD_REJECTED`。
 - **处方审单追踪账本**：将审方结论绑定到药典修订哈希写入 SQLite WAL，并支持原子临时文件替换生成带 SHA-256 校验封条的 JSON 快照。
+- **分段传输接收与缺口感知裁定**：按段持久化乱序到达的处方文字，断线重传凭内容摘要幂等去重（药味剂量不重复），撤回片段终态隔离、晚到重传不进方；缺口未齐只放行已收段内完整句段的候选并扣下整方结论，连写别称被段边界切开时仅给词典严格前缀的待定候选以防认错药，补齐后产出可追到 `[char_begin, char_end)` 原字的审单与召回变化依据。
 
 ## 快速开始
 
@@ -36,6 +37,9 @@ PYTHONPATH=src python3 -m herb_decoction_query ledger-inspect --write-snapshot
 
 # 5. 启动纯标准库 HTTP 网关（默认监听 8000，compose 映射至 18321）
 PYTHONPATH=src python3 -m herb_decoction_query listen --bind 127.0.0.1 --port 8000
+
+# 6. 脚本化演示分段接收：乱序到达、幂等重传、跨界残片待定、补齐后原字追溯审单
+PYTHONPATH=src python3 -m herb_decoction_query stream-demo
 ```
 
 ## 运行测试
@@ -54,3 +58,9 @@ PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 - `POST /v1/prescriptions/screen`：执行处方饮片解析、改写、召回、配伍审核与校准排序
 - `GET /v1/audit/entries`：按修订版筛选处方审单账本
 - `POST /v1/audit/snapshot`：原子导出带 SHA-256 封条的 JSON 审计快照
+- `POST /v1/streams/open`：开流，声明 `stream_id`、`rx_id` 与总段数
+- `POST /v1/streams/segments`：幂等投递一段原文（重传同摘要去重，异摘要 409；撤回段重传被拒）
+- `POST /v1/streams/withdraw`：撤回指定段，置终态 `WITHDRAWN`
+- `GET /v1/streams/status?stream_id=...`：查缺口、分段台账与审单状态
+- `POST /v1/streams/provisional-query`：缺口未齐时的临时裁定（扣下整方结论，跨界残片只给待定前缀候选）
+- `POST /v1/streams/finalize`：缺口补齐后还原逐字全文并出带原字依据的审单（缺口未齐返回 409）

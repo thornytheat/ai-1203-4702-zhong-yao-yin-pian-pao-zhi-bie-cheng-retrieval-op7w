@@ -10,6 +10,10 @@ from urllib.parse import parse_qs, urlparse
 
 from herb_decoction_query.pharmacopoeia_reg.contracts import WindowOverlapException
 from herb_decoction_query.processing_expander.contracts import ExpansionCycleException
+from herb_decoction_query.segmented_intake.contracts import (
+    InvalidStreamStateError,
+    SegmentConflictError,
+)
 from herb_decoction_query.workflow import PrescriptionScreeningWorkflow
 
 
@@ -22,6 +26,12 @@ API_CATALOG: tuple[dict[str, str], ...] = (
     {"verb": "POST", "endpoint": "/v1/prescriptions/screen", "purpose": "Screen prescription herbs with guardrails and ranking"},
     {"verb": "GET", "endpoint": "/v1/audit/entries", "purpose": "Read persisted prescription audit ledger"},
     {"verb": "POST", "endpoint": "/v1/audit/snapshot", "purpose": "Write atomic JSON audit snapshot with SHA-256 seal"},
+    {"verb": "POST", "endpoint": "/v1/streams/open", "purpose": "Open a segmented prescription transmission stream"},
+    {"verb": "POST", "endpoint": "/v1/streams/segments", "purpose": "Idempotent ingest of one prescription text segment"},
+    {"verb": "POST", "endpoint": "/v1/streams/withdraw", "purpose": "Withdraw a previously received segment"},
+    {"verb": "GET", "endpoint": "/v1/streams/status", "purpose": "Inspect stream gaps, segment journal, and audit state"},
+    {"verb": "POST", "endpoint": "/v1/streams/provisional-query", "purpose": "Adjudicate provisional candidates while gaps remain"},
+    {"verb": "POST", "endpoint": "/v1/streams/finalize", "purpose": "Assemble full text and produce the traceable audit"},
 )
 
 HandlerFn = Callable[[PrescriptionScreeningWorkflow, dict[str, list[str]], dict[str, Any]], tuple[int, dict[str, Any]]]
@@ -87,6 +97,69 @@ def _ep_audit_snapshot(wf: PrescriptionScreeningWorkflow, _q: dict[str, list[str
     return HTTPStatus.OK, receipt.as_payload()
 
 
+def _ep_stream_open(wf: PrescriptionScreeningWorkflow, _q: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    stream_id = str(body.get("stream_id", "")).strip()
+    rx_id = str(body.get("rx_id", "")).strip()
+    if not stream_id or not rx_id:
+        return HTTPStatus.BAD_REQUEST, {"error": "Fields stream_id and rx_id must not be empty"}
+    try:
+        total_segments = int(body.get("total_segments", 0))
+    except (TypeError, ValueError):
+        return HTTPStatus.BAD_REQUEST, {"error": "total_segments must be a positive integer"}
+    outcome = wf.open_segmented_stream(stream_id, rx_id, total_segments)
+    return HTTPStatus.CREATED, outcome
+
+
+def _ep_stream_segment(wf: PrescriptionScreeningWorkflow, _q: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    stream_id = str(body.get("stream_id", "")).strip()
+    if not stream_id:
+        return HTTPStatus.BAD_REQUEST, {"error": "Field stream_id must not be empty"}
+    if "segment_index" not in body or "payload_text" not in body:
+        return HTTPStatus.BAD_REQUEST, {"error": "Fields segment_index and payload_text are required"}
+    receipt = wf.ingest_segment(
+        stream_id=stream_id,
+        segment_index=int(body["segment_index"]),
+        payload_text=str(body["payload_text"]),
+        transmission_id=str(body.get("transmission_id", "tx-unknown")),
+    )
+    return HTTPStatus.OK, receipt
+
+
+def _ep_stream_withdraw(wf: PrescriptionScreeningWorkflow, _q: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    receipt = wf.withdraw_segment(
+        stream_id=str(body.get("stream_id", "")),
+        segment_index=int(body.get("segment_index", -1)),
+    )
+    return HTTPStatus.OK, receipt
+
+
+def _ep_stream_status(wf: PrescriptionScreeningWorkflow, q: dict[str, list[str]], _b: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    stream_id = q.get("stream_id", [""])[0]
+    if not stream_id:
+        return HTTPStatus.BAD_REQUEST, {"error": "Query parameter stream_id is required"}
+    return HTTPStatus.OK, wf.get_stream_status(stream_id)
+
+
+def _ep_stream_provisional(wf: PrescriptionScreeningWorkflow, _q: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    result = wf.query_provisional(
+        stream_id=str(body.get("stream_id", "")),
+        preferred_method=str(body.get("preferred_method", "")),
+        edition=str(body.get("edition", "CHP_2025")),
+    )
+    return HTTPStatus.OK, result
+
+
+def _ep_stream_finalize(wf: PrescriptionScreeningWorkflow, _q: dict[str, list[str]], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    result = wf.finalize_segmented_stream(
+        stream_id=str(body.get("stream_id", "")),
+        patient_flags=list(body.get("patient_flags", [])),
+        preferred_method=str(body.get("preferred_method", "")),
+        edition=str(body.get("edition", "CHP_2025")),
+        enable_ips=bool(body.get("enable_ips", True)),
+    )
+    return HTTPStatus.OK, result
+
+
 DISPATCH_TABLE: dict[tuple[str, str], HandlerFn] = {
     ("GET", "/healthz"): _ep_healthz,
     ("GET", "/routes"): _ep_routes,
@@ -96,6 +169,12 @@ DISPATCH_TABLE: dict[tuple[str, str], HandlerFn] = {
     ("POST", "/v1/prescriptions/screen"): _ep_screen,
     ("GET", "/v1/audit/entries"): _ep_audit_entries,
     ("POST", "/v1/audit/snapshot"): _ep_audit_snapshot,
+    ("POST", "/v1/streams/open"): _ep_stream_open,
+    ("POST", "/v1/streams/segments"): _ep_stream_segment,
+    ("POST", "/v1/streams/withdraw"): _ep_stream_withdraw,
+    ("GET", "/v1/streams/status"): _ep_stream_status,
+    ("POST", "/v1/streams/provisional-query"): _ep_stream_provisional,
+    ("POST", "/v1/streams/finalize"): _ep_stream_finalize,
 }
 
 
@@ -140,7 +219,13 @@ class HerbGatewayHandler(BaseHTTPRequestHandler):
             self._reply(code, response_doc)
         except WindowOverlapException as exc:
             self._reply(HTTPStatus.CONFLICT, {"error": str(exc)})
-        except (ExpansionCycleException, ValueError, KeyError, json.JSONDecodeError) as exc:
+        except SegmentConflictError as exc:
+            self._reply(HTTPStatus.CONFLICT, {"error": str(exc), "code": "SEGMENT_CONTENT_CONFLICT"})
+        except InvalidStreamStateError as exc:
+            self._reply(HTTPStatus.CONFLICT, {"error": str(exc), "code": "STREAM_STATE_CONFLICT"})
+        except KeyError as exc:
+            self._reply(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+        except (ExpansionCycleException, ValueError, json.JSONDecodeError) as exc:
             self._reply(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
             self._reply(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})

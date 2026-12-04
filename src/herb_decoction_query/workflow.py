@@ -16,6 +16,8 @@ from herb_decoction_query.pharmacopoeia_reg.contracts import AliasPairInput, Rev
 from herb_decoction_query.pharmacopoeia_reg.service import PharmacopoeiaRegistry
 from herb_decoction_query.prescription_audit.service import PrescriptionAuditLedger
 from herb_decoction_query.processing_expander.service import ProcessingExpander
+from herb_decoction_query.segmented_intake.contracts import InvalidStreamStateError
+from herb_decoction_query.segmented_intake.service import SegmentIntakeService
 
 
 class PrescriptionScreeningWorkflow:
@@ -43,6 +45,7 @@ class PrescriptionScreeningWorkflow:
         self.guard = ContraindicationGuard(self.vault, self.rules_cfg)
         self.ranker = DosageRanker(self.calib_cfg)
         self.audit = PrescriptionAuditLedger(self.vault, self.snapshot_dir)
+        self.intake = SegmentIntakeService(self.vault)
 
     def bootstrap_fixtures(self, fixture_dir: str | Path) -> dict[str, Any]:
         root = Path(fixture_dir)
@@ -135,6 +138,177 @@ class PrescriptionScreeningWorkflow:
             "recall": recall.as_payload(),
             "contraindication": guard_assessment.as_payload(),
             "ranking": ranking.as_payload(),
+        }
+
+    # ------------------------------------------------------------- segmented intake
+    def open_segmented_stream(
+        self,
+        stream_id: str,
+        rx_id: str,
+        total_segments: int,
+    ) -> dict[str, Any]:
+        return self.intake.open_stream(stream_id, rx_id, total_segments)
+
+    def ingest_segment(
+        self,
+        stream_id: str,
+        segment_index: int,
+        payload_text: str,
+        transmission_id: str,
+    ) -> dict[str, Any]:
+        receipt = self.intake.ingest_segment(stream_id, segment_index, payload_text, transmission_id)
+        return receipt.as_payload()
+
+    def withdraw_segment(self, stream_id: str, segment_index: int) -> dict[str, Any]:
+        return self.intake.withdraw_segment(stream_id, segment_index).as_payload()
+
+    def get_stream_status(self, stream_id: str) -> dict[str, Any]:
+        return self.intake.get_stream_status(stream_id)
+
+    def query_provisional(self, stream_id: str, preferred_method: str = "", edition: str = "CHP_2025") -> dict[str, Any]:
+        """Return service-adjudicated provisional candidates; the whole-formula verdict stays withheld across gaps."""
+        revision = self.registry.get_current_revision(edition)
+        result = self.intake.provisional_query(
+            stream_id=stream_id,
+            parser=self.parser,
+            retriever=self.retriever,
+            expander=self.expander,
+            revision=revision,
+            edition=edition,
+            preferred_method=preferred_method,
+        )
+        return result.as_payload()
+
+    @staticmethod
+    def _provenance_for_clause(raw_text: str, clause: Any) -> dict[str, Any]:
+        begin = int(clause.char_begin)
+        end = int(clause.char_end)
+        return {
+            "herb_term": clause.herb_term,
+            "char_begin": begin,
+            "char_end": end,
+            "source_chars": raw_text[begin:end],
+            "slice_matches": raw_text[begin:end] == clause.raw_span,
+            "dosage_grams": clause.dosage_grams,
+        }
+
+    def _diff_against_provisional(
+        self,
+        stream_id: str,
+        raw_text: str,
+        parsed: Any,
+        recall: Any,
+    ) -> list[dict[str, Any]]:
+        """Compare final recall with every earlier provisional answer and emit original-character evidence per change."""
+        history = self.intake.list_provisional_queries(stream_id)
+        final_codes_by_term: dict[str, set[str]] = {}
+        for hit in recall.hits:
+            final_codes_by_term.setdefault(hit.clause_term, set()).add(hit.piece.piece_code)
+
+        changes: list[dict[str, Any]] = []
+        for record in history:
+            for provisional_clause in record.get("clauses", []):
+                p_begin = int(provisional_clause["global_begin"])
+                p_end = int(provisional_clause["global_end"])
+                observed_now = raw_text[p_begin:p_end]
+                # Provisional offsets live in the assembled-buffer coordinate system; with no gaps left that
+                # buffer is the verbatim full text. A boundary fragment is either contained in the final clause
+                # that absorbed the missing characters, or directly adjacent to it (the surviving half of a split).
+                def _matches_final(clause: Any) -> bool:
+                    cb, ce = int(clause.char_begin), int(clause.char_end)
+                    if cb <= p_begin and p_end <= ce:
+                        return True
+                    return ce == p_begin or cb == p_end
+
+                final_clause = next((c for c in parsed.clauses if _matches_final(c)), None)
+                provisional_codes = {
+                    cand["piece_code"]
+                    for cand in provisional_clause.get("candidates", [])
+                    if cand.get("confidence") == "CONFIRMED"
+                }
+                final_codes = (
+                    final_codes_by_term.get(final_clause.herb_term, set()) if final_clause is not None else set()
+                )
+                if provisional_clause.get("is_boundary_fragment") or provisional_codes != final_codes:
+                    changes.append(
+                        {
+                            "query_id": record["query_id"],
+                            "resolution_then": provisional_clause["resolution"],
+                            "global_begin": p_begin,
+                            "global_end": p_end,
+                            "observed_chars_then": provisional_clause["text"],
+                            "observed_chars_now": observed_now,
+                            "chars_unchanged": observed_now == provisional_clause["text"],
+                            "piece_codes_then": sorted(provisional_codes),
+                            "piece_codes_now": sorted(final_codes),
+                            "final_herb_term": final_clause.herb_term if final_clause is not None else None,
+                            "final_source_chars": (
+                                raw_text[final_clause.char_begin:final_clause.char_end]
+                                if final_clause is not None
+                                else None
+                            ),
+                            "reason_codes_then": list(provisional_clause.get("reason_codes", [])),
+                        }
+                    )
+        return changes
+
+    def finalize_segmented_stream(
+        self,
+        stream_id: str,
+        patient_flags: list[str] | None = None,
+        preferred_method: str = "",
+        edition: str = "CHP_2025",
+        enable_ips: bool = True,
+    ) -> dict[str, Any]:
+        """Assemble the full text once every segment is present, run the real audit, and bind original-character proof."""
+        status = self.intake.get_stream_status(stream_id)
+        if status["state"] == "AUDITED":
+            raise InvalidStreamStateError(f"Stream {stream_id} already audited as {status['review_id']}")
+        if status["missing_segments"]:
+            raise InvalidStreamStateError(
+                f"Cannot conclude stream {stream_id}; missing segments {status['missing_segments']}"
+            )
+        raw_text = self.intake.build_full_text(stream_id)
+        rx_id = status["rx_id"]
+
+        parsed = self.parser.parse_prescription(raw_text)
+        span_checks = self.parser.verify_span_slices(raw_text)
+        expansion = self.expander.expand_prescription(parsed, edition=edition)
+        recall = self.retriever.recall_for_plans(expansion.plans, preferred_method=preferred_method)
+        guard_assessment = self.guard.evaluate_prescription(recall.hits, patient_flags=patient_flags)
+        ranking = self.ranker.rank_candidates(
+            raw_query=raw_text,
+            hits=recall.hits,
+            guard=guard_assessment,
+            enable_ips=enable_ips,
+        )
+        audit_entry = self.audit.record_review(
+            rx_id=rx_id,
+            raw_prescription=raw_text,
+            expansion=expansion,
+            guard=guard_assessment,
+            ranking=ranking,
+            span_checks=span_checks,
+        )
+        self.intake.mark_audited(stream_id, audit_entry.review_id)
+        recall_changes = self._diff_against_provisional(stream_id, raw_text, parsed, recall)
+        return {
+            "review_id": audit_entry.review_id,
+            "stream_id": stream_id,
+            "rx_id": rx_id,
+            "verdict": audit_entry.verdict,
+            "revision_code": expansion.revision_code,
+            "revision_digest": expansion.revision_digest,
+            "policy_digest": self.policy_digest,
+            "raw_text": raw_text,
+            "parsed": parsed.as_payload(),
+            "expansion": expansion.as_payload(),
+            "recall": recall.as_payload(),
+            "contraindication": guard_assessment.as_payload(),
+            "ranking": ranking.as_payload(),
+            "clause_provenance": [self._provenance_for_clause(raw_text, c) for c in parsed.clauses],
+            "recall_change_evidence": recall_changes,
+            "segment_journal": status["segments"],
         }
 
     def commit_revision_document(self, doc: dict[str, Any]) -> dict[str, Any]:

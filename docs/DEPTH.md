@@ -15,6 +15,7 @@
 | M5 | 配伍禁忌优先裁决 | 十八反、十九畏与妊娠禁忌显式数值优先级仲裁、顺序无关判定与冲突报告 | `M4`, `decoction_vault` | `src/herb_decoction_query/contraindication_guard/service.py` | `tests/test_contraindication_guard.py` |
 | M6 | 炮制校准与拒识排序 | 异构分数分位数/RRF 融合、IPS 位置纠偏、温度缩放降低 ECE 与自由能 OOD 拒识 | `M4`, `M5` | `src/herb_decoction_query/dosage_ranker/service.py` | `tests/test_dosage_ranker.py` |
 | M7 | 处方审单追溯账本 | 绑定药典修订哈希与策略指纹的审单落库与原子 JSON 封条快照导出 | `M2`, `M3`, `M5`, `M6`, `decoction_vault` | `src/herb_decoction_query/prescription_audit/service.py` | `tests/test_prescription_audit.py` |
+| M8 | 分段接收与临时裁定 | 乱序分段持久化、幂等重传去重、撤回终态、缺口感知的临时候选裁定与补齐后原字追溯审单 | `M1`, `M2`, `M3`, `M4`, `M7`, `decoction_vault` | `src/herb_decoction_query/segmented_intake/service.py` | `tests/test_segmented_intake.py` |
 
 ## 深度陷阱登记（TRAP）
 
@@ -28,3 +29,8 @@
 | TRAP-19 | 十八反禁令、妊娠禁忌与地方减毒注记同时命中时结果依赖规则书写顺序 | 按显式优先级权重（100>85>70>50>30）与规则 ID 裁决并记录被覆盖规则冲突报告 | `src/herb_decoction_query/contraindication_guard/service.py:108` | `tests/test_contraindication_guard.py::TestContraindicationGuard::test_trap19_rule_order_permutations_yield_identical_verdict_and_winner` |
 | TRAP-50 | BM25、炮制适配与属性重叠异构分数直接相加被高量纲垄断且受调剂曝光位偏置影响 | 采用分位数与 RRF 秩融合保障尺度不变性，并施加截断 IPS 权重提升尾部高适配饮片 | `src/herb_decoction_query/dosage_ranker/service.py:55` | `tests/test_dosage_ranker.py::TestDosageRanker::test_trap50_channel_scaling_invariance_under_rrf_quantile` |
 | TRAP-44 | 未校准原始打分对噪声查询给出过高置信度并导致误放行 | 温度缩放校准概率使 ECE 显著下降，结合自由能与词法覆盖门限对分布外噪声触发 `OOD_REJECTED` | `src/herb_decoction_query/dosage_ranker/service.py:114` | `tests/test_dosage_ranker.py::TestDosageRanker::test_trap44_temperature_scaling_reduces_ece_on_overconfident_logits` |
+| TRAP-61 | 末段先到、中间缺段时仍按已收文字下整方结论 | 分段状态机按缺口索引维持 `COLLECTING`，finalize 在缺口未齐时拒绝（HTTP 409），临时查询强制 `withheld_verdict=true` | `src/herb_decoction_query/segmented_intake/service.py` | `tests/test_segmented_intake.py::TestSegmentLifecycle::test_last_segment_arrives_first_with_middle_gap_never_concludes` |
+| TRAP-62 | 同段断线重传被重复计入，药味剂量翻倍 | 以 `(stream_id, segment_index)` 唯一存储并比对内容 SHA-256，一致重传回 `DUPLICATE_IGNORED`，冲突回 `SEGMENT_CONTENT_CONFLICT` | `src/herb_decoction_query/segmented_intake/service.py` | `tests/test_segmented_intake.py::TestSegmentLifecycle::test_retry_same_segment_is_idempotent_and_never_double_counts` |
+| TRAP-63 | 撤回片段随晚到传输记录再次送达后重新进方 | 撤回为终态 `WITHDRAWN`，任何后续相同内容送达回 `REDELIVERY_REJECTED_WITHDRAWN`，装配只拼接 `RECEIVED` 段 | `src/herb_decoction_query/segmented_intake/service.py` | `tests/test_segmented_intake.py::TestSegmentLifecycle::test_withdrawn_fragment_rejected_on_late_redelivery_and_kept_out_of_formula` |
+| TRAP-64 | 连写别称（如“酒炒大黄”）被段边界切开，单查残字“黄/酒炒大”认错药 | 硬边界先于折叠切分，跨界文字只接受词典严格前缀候选（`PREFIX_PENDING`，不可放行），残字无前缀回 `PENDING_NO_PREFIX_MATCH`，多饮片共享前缀回 `PENDING_AMBIGUOUS_PREFIX` | `src/herb_decoction_query/segmented_intake/service.py` | `tests/test_segmented_intake.py::TestProvisionalAdjudication::test_run_on_alias_boundary_fragment_is_withheld_not_misrecognized` |
+| TRAP-65 | 补齐后无法解释临时候选为何变化、追不到原字 | 持久化每次临时查询快照，finalize 以全局原字区间（含跨界残片的邻接吸收关系）对照最终召回，输出 `recall_change_evidence` 原字依据 | `src/herb_decoction_query/workflow.py` | `tests/test_segmented_intake.py::TestFinalAuditAndTraceability::test_recall_change_evidence_cites_original_characters_after_gap_closes` |

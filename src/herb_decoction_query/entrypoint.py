@@ -90,6 +90,30 @@ def _cmd_listen(wf: PrescriptionScreeningWorkflow, args: argparse.Namespace) -> 
     return 0
 
 
+def _cmd_stream_demo(wf: PrescriptionScreeningWorkflow, args: argparse.Namespace) -> int:
+    """Scripted demonstration of out-of-order segments, idempotent retry, withdrawal, and traceable finalization."""
+    _ensure_bootstrapped(wf, args.fixture_dir)
+    stream_id = args.stream_id
+    # Run-on alias 酒炒大黄 is deliberately split across the segment boundary.
+    segments = ["蜜甘草６ｇ、酒炒大", "黄６ｇ、法", "夏９ｇ"]
+    report: dict[str, object] = {}
+    report["open"] = wf.open_segmented_stream(stream_id, args.rx_id, len(segments))
+    # First segment arrives while the middle gap is still open; its tail is the split run-on alias fragment.
+    report["first"] = wf.ingest_segment(stream_id, 0, segments[0], "tx-0")
+    # Last segment lands before the missing middle one.
+    report["last_before_middle"] = wf.ingest_segment(stream_id, 2, segments[2], "tx-2")
+    report["retry"] = wf.ingest_segment(stream_id, 0, segments[0], "tx-0-replay")
+    report["provisional_with_gap"] = wf.query_provisional(stream_id, preferred_method=args.preferred_method)
+    report["middle"] = wf.ingest_segment(stream_id, 1, segments[1], "tx-1")
+    report["final_audit"] = wf.finalize_segmented_stream(
+        stream_id,
+        patient_flags=[f.strip() for f in args.patient_flags.split(",") if f.strip()] if args.patient_flags else [],
+        preferred_method=args.preferred_method,
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
 COMMAND_HANDLERS: dict[str, Callable[[PrescriptionScreeningWorkflow, argparse.Namespace], int]] = {
     "bootstrap": _cmd_bootstrap,
     "screen": _cmd_screen,
@@ -97,6 +121,7 @@ COMMAND_HANDLERS: dict[str, Callable[[PrescriptionScreeningWorkflow, argparse.Na
     "probe-dirty": _cmd_probe_dirty,
     "ledger-inspect": _cmd_ledger_inspect,
     "listen": _cmd_listen,
+    "stream-demo": _cmd_stream_demo,
 }
 
 
@@ -137,6 +162,13 @@ def create_cli_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--bind", default=os.environ.get("HERB_LISTEN_HOST", "127.0.0.1"))
     p_srv.add_argument("--port", type=int, default=int(os.environ.get("HERB_LISTEN_PORT", "8000")))
     p_srv.add_argument("--fixture-dir", default=defaults["fixtures"])
+
+    p_demo = sub.add_parser("stream-demo", help="Run a scripted segmented intake scenario (gaps, retry, traceable audit)")
+    p_demo.add_argument("--stream-id", default="DEMO-STREAM-1")
+    p_demo.add_argument("--rx-id", default="RX-STREAM-DEMO")
+    p_demo.add_argument("--patient-flags", default="", help="Comma-separated patient flags, e.g. PREGNANT")
+    p_demo.add_argument("--preferred-method", default="酒炙")
+    p_demo.add_argument("--fixture-dir", default=defaults["fixtures"])
     return parser
 
 

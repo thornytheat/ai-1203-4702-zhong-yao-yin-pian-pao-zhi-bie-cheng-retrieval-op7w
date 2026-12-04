@@ -154,3 +154,86 @@ class TestHerbDecoctionE2E(unittest.TestCase):
         self.assertEqual(len(pair_conflicts), 1)
         self.assertEqual(pair_conflicts[0]["winning_rule"]["category"], "EIGHTEEN_INCOMPATIBLE")
         self.assertTrue(pair_conflicts[0]["multi_rule_conflict"])
+
+    def test_http_segmented_stream_gap_withheld_then_finalized_with_trace(self) -> None:
+        wf = PrescriptionScreeningWorkflow(self.vault_file, POLICY_DIR, self.snap_dir)
+        wf.bootstrap_fixtures(FIXTURE_DIR)
+        srv = create_gateway("127.0.0.1", 0, wf)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+
+            def post(path: str, payload: dict) -> tuple[int, dict]:
+                req = urllib.request.Request(
+                    f"{base}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as r:
+                        return r.status, json.loads(r.read().decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read().decode("utf-8"))
+
+            def get(path: str) -> dict:
+                with urllib.request.urlopen(f"{base}{path}", timeout=3) as r:
+                    return json.loads(r.read().decode("utf-8"))
+
+            code, opened = post(
+                "/v1/streams/open",
+                {"stream_id": "HTTP-ST", "rx_id": "RX-HTTP-SEG", "total_segments": 2},
+            )
+            self.assertEqual(code, 201)
+            self.assertFalse(opened["reused"])
+
+            # Last segment first: bare residual "黄" leads, gap remains.
+            code, receipt = post(
+                "/v1/streams/segments",
+                {"stream_id": "HTTP-ST", "segment_index": 1, "payload_text": "黄６ｇ、法夏９ｇ", "transmission_id": "t1"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(receipt["missing_segments"], [0])
+
+            code, provisional = post("/v1/streams/provisional-query", {"stream_id": "HTTP-ST"})
+            self.assertEqual(code, 200)
+            self.assertTrue(provisional["withheld_verdict"])
+            residual = next(c for c in provisional["clauses"] if c["is_boundary_fragment"])
+            self.assertEqual(residual["resolution"], "PENDING_NO_PREFIX_MATCH")
+
+            # Finalizing with an open gap is rejected with 409.
+            code, err = post("/v1/streams/finalize", {"stream_id": "HTTP-ST"})
+            self.assertEqual(code, 409)
+            self.assertEqual(err["code"], "STREAM_STATE_CONFLICT")
+
+            # Idempotent replay then gap closure.
+            post(
+                "/v1/streams/segments",
+                {"stream_id": "HTTP-ST", "segment_index": 1, "payload_text": "黄６ｇ、法夏９ｇ", "transmission_id": "t1-retry"},
+            )
+            code, receipt = post(
+                "/v1/streams/segments",
+                {"stream_id": "HTTP-ST", "segment_index": 0, "payload_text": "蜜甘草６ｇ、酒炒大", "transmission_id": "t0"},
+            )
+            self.assertEqual(code, 200)
+            self.assertTrue(receipt["complete"])
+
+            code, audit = post("/v1/streams/finalize", {"stream_id": "HTTP-ST", "preferred_method": "酒炙"})
+            self.assertEqual(code, 200)
+            self.assertEqual(audit["verdict"], "APPROVED")
+            self.assertTrue(audit["parsed"]["offsets_exact"])
+            self.assertEqual(
+                [c["herb_term"] for c in audit["parsed"]["clauses"]],
+                ["蜜甘草", "酒炒大黄", "法夏"],
+            )
+            self.assertTrue(audit["recall_change_evidence"])
+
+            status = get("/v1/streams/status?stream_id=HTTP-ST")
+            self.assertEqual(status["state"], "AUDITED")
+            self.assertEqual(status["review_id"], audit["review_id"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join(timeout=3)
