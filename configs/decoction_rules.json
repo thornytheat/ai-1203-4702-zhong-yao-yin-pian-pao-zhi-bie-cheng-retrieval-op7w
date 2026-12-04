@@ -1,0 +1,32 @@
+{
+  "engine_release": "hdq-2026.12.r1",
+  "processing_prefixes": [
+    "蜜炙",
+    "醋炙",
+    "酒炙",
+    "姜炙",
+    "盐炙",
+    "麸炒",
+    "清炒",
+    "炒炭",
+    "煅",
+    "炙",
+    "醋",
+    "酒",
+    "姜",
+    "炒",
+    "熟",
+    "生",
+    "制",
+    "法"
+  ],
+  "rule_priority_weights": {
+    "EIGHTEEN_INCOMPATIBLE": 100,
+    "PREGNANCY_FORBIDDEN": 85,
+    "NINETEEN_FEARS": 70,
+    "PREGNANCY_CAUTION": 50,
+    "PROCESSED_MITIGATED": 30
+  },
+  "default_edition": "CHP_2025",
+  "max_expansion_depth": 5
+}

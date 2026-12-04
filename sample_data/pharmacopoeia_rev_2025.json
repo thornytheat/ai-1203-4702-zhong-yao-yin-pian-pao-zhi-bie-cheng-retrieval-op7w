@@ -1,0 +1,80 @@
+{
+  "edition": "CHP_2025",
+  "revision_code": "REV-2025.1",
+  "valid_from": "2025-01-01T00:00:00Z",
+  "valid_until": "2026-06-01T00:00:00Z",
+  "curator": "pharmacy-committee",
+  "alias_pairs": [
+    {"alias": "元胡", "target": "延胡索", "region": "华东", "official_code": "CHP-0202-SYHS"},
+    {"alias": "玄胡", "target": "元胡", "region": "西南", "official_code": "CHP-0202-SYHS"},
+    {"alias": "玄胡索", "target": "延胡索", "region": "华北", "official_code": "CHP-0202-SYHS"},
+    {"alias": "醋元胡", "target": "醋延胡索", "region": "华东", "official_code": "CHP-0201-CYHS"},
+    {"alias": "醋玄胡", "target": "醋延胡索", "region": "西南", "official_code": "CHP-0201-CYHS"},
+    {"alias": "蜜甘草", "target": "炙甘草", "region": "华南", "official_code": "CHP-0101-ZGC"},
+    {"alias": "国老", "target": "生甘草", "region": "传统", "official_code": "CHP-0102-SGC"},
+    {"alias": "粉草", "target": "生甘草", "region": "江浙", "official_code": "CHP-0102-SGC"},
+    {"alias": "法夏", "target": "法半夏", "region": "华南", "official_code": "CHP-0301-FBX"},
+    {"alias": "京半夏", "target": "法半夏", "region": "华北", "official_code": "CHP-0301-FBX"},
+    {"alias": "姜夏", "target": "姜半夏", "region": "华中", "official_code": "CHP-0302-JBX"},
+    {"alias": "酒军", "target": "酒大黄", "region": "川渝", "official_code": "CHP-0701-JDH"},
+    {"alias": "酒炒大黄", "target": "酒大黄", "region": "华东", "official_code": "CHP-0701-JDH"},
+    {"alias": "熟川乌", "target": "制川乌", "region": "华北", "official_code": "CHP-0401-ZCW"},
+    {"alias": "灵脂", "target": "五灵脂", "region": "华北", "official_code": "CHP-0602-WLZ"}
+  ],
+  "contraindication_rules": [
+    {
+      "rule_id": "RULE-18F-01",
+      "category": "EIGHTEEN_INCOMPATIBLE",
+      "herb_a": "甘草族",
+      "herb_b": "甘遂族",
+      "patient_flag": "ANY",
+      "action": "BLOCK",
+      "rationale": "十八反：藻戟遂芫俱战草，甘草反甘遂，严禁同方配伍"
+    },
+    {
+      "rule_id": "RULE-18F-02",
+      "category": "EIGHTEEN_INCOMPATIBLE",
+      "herb_a": "乌头族",
+      "herb_b": "半夏族",
+      "patient_flag": "ANY",
+      "action": "BLOCK",
+      "rationale": "十八反：半蒌贝蔹及攻乌，川乌反半夏，严禁同方配伍"
+    },
+    {
+      "rule_id": "RULE-19W-01",
+      "category": "NINETEEN_FEARS",
+      "herb_a": "人参族",
+      "herb_b": "五灵脂族",
+      "patient_flag": "ANY",
+      "action": "WARN_BLOCK",
+      "rationale": "十九畏：人参最怕五灵脂，需审方药师复核确认或替换"
+    },
+    {
+      "rule_id": "RULE-PREG-01",
+      "category": "PREGNANCY_FORBIDDEN",
+      "herb_a": "乌头族",
+      "herb_b": "*",
+      "patient_flag": "PREGNANT",
+      "action": "BLOCK",
+      "rationale": "妊娠禁用：乌头类峻毒饮片孕妇禁用"
+    },
+    {
+      "rule_id": "RULE-PREG-02",
+      "category": "PREGNANCY_CAUTION",
+      "herb_a": "延胡索族",
+      "herb_b": "*",
+      "patient_flag": "PREGNANT",
+      "action": "CAUTION",
+      "rationale": "妊娠慎用：活血行气饮片需医师双签评估"
+    },
+    {
+      "rule_id": "RULE-MIT-01",
+      "category": "PROCESSED_MITIGATED",
+      "herb_a": "半夏族",
+      "herb_b": "乌头族",
+      "patient_flag": "ANY",
+      "action": "ALLOW_WITH_NOTE",
+      "rationale": "地方经验注记称炮制后毒性减弱，不得覆盖十八反高优先级禁令"
+    }
+  ]
+}

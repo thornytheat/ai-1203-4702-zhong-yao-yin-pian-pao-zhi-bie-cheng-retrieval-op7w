@@ -1,0 +1,24 @@
+services:
+  herb-decoction-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "18321:8000"
+    environment:
+      HERB_VAULT_FILE: /srv/herb/var/decoction_vault.sqlite3
+      HERB_SNAPSHOT_DIR: /srv/herb/var/snapshots
+      HERB_POLICY_DIR: /srv/herb/configs
+      HERB_LISTEN_HOST: 0.0.0.0
+      HERB_LISTEN_PORT: "8000"
+    volumes:
+      - herb_vault_data:/srv/herb/var
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 20s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  herb_vault_data:

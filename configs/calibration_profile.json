@@ -1,0 +1,21 @@
+{
+  "bm25_k1": 1.35,
+  "bm25_b": 0.60,
+  "rrf_constant": 25,
+  "channel_mix": {
+    "term_bm25": 0.42,
+    "processing_fit": 0.36,
+    "property_overlap": 0.22
+  },
+  "ips_exposure": {
+    "gamma": 0.68,
+    "floor": 0.14,
+    "ceiling": 2.8
+  },
+  "calibration": {
+    "raw_logit_scale": 5.5,
+    "temperature": 2.6,
+    "ood_energy_threshold": -0.45,
+    "ood_min_lexical_ratio": 0.12
+  }
+}

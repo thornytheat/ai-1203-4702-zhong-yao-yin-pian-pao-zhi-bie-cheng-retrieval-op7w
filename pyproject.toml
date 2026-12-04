@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "herb-decoction-query"
+version = "1.0.0"
+description = "Hospital TCM decoction piece alias rewrite, pharmacopoeia revision tracking, and contraindication screening service"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+herb-decoction-query = "herb_decoction_query.entrypoint:run_cli"

@@ -1,0 +1,35 @@
+{
+  "overlapping_revision": {
+    "edition": "CHP_2025",
+    "revision_code": "REV-2026.03-OVERLAP",
+    "valid_from": "2026-03-01T00:00:00Z",
+    "valid_until": "2026-09-01T00:00:00Z",
+    "curator": "ward-temp",
+    "alias_pairs": [
+      {"alias": "酒军", "target": "生大黄", "region": "川渝", "official_code": "CHP-0701-JDH"}
+    ]
+  },
+  "valid_next_revision": {
+    "edition": "CHP_2025",
+    "revision_code": "REV-2026.06",
+    "valid_from": "2026-06-01T00:00:00Z",
+    "valid_until": "2027-06-01T00:00:00Z",
+    "curator": "pharmacy-committee",
+    "alias_pairs": [
+      {"alias": "元胡", "target": "延胡索", "region": "华东", "official_code": "CHP-0202-SYHS"},
+      {"alias": "醋元胡", "target": "醋延胡索", "region": "华东", "official_code": "CHP-0201-CYHS"},
+      {"alias": "蜜甘草", "target": "炙甘草", "region": "华南", "official_code": "CHP-0101-ZGC"},
+      {"alias": "制半夏", "target": "姜半夏", "region": "华东", "official_code": "CHP-0302-JBX"},
+      {"alias": "酒军", "target": "酒大黄", "region": "川渝", "official_code": "CHP-0701-JDH"}
+    ]
+  },
+  "cyclic_processing_rules": [
+    {"alias": "炙元胡", "target": "醋元胡"},
+    {"alias": "醋元胡", "target": "醋玄胡"},
+    {"alias": "醋玄胡", "target": "炙元胡"}
+  ],
+  "ood_noise_queries": [
+    "X99-QUANTUM-TURBINE-BOLT 120mm",
+    "###@@@ 未知非药材编号 99999"
+  ]
+}
